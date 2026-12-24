@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<dict>
+		<key>catalogs</key>
+		<array>
+			<string>testing</string>
+		</array>
+		<key>installer_type</key>
+		<string>nopkg</string>
+		<key>name</key>
+		<string>EmptyNotes</string>
+		<key>version</key>
+		<string>1.0</string>
+	</dict>
+	<dict>
+		<key>catalogs</key>
+		<array>
+			<string>testing</string>
+			<string>production</string>
+		</array>
+		<key>description</key>
+		<string>Café &lt;b&gt; &amp; "quotes"
+
+Second line.</string>
+		<key>empty_dict</key>
+		<dict/>
+		<key>empty_list</key>
+		<array/>
+		<key>empty_string</key>
+		<string></string>
+		<key>force_install_after_date</key>
+		<date>2027-01-01T09:30:00Z</date>
+		<key>installed_size</key>
+		<integer>1024</integer>
+		<key>installer_type</key>
+		<string>nopkg</string>
+		<key>installs</key>
+		<array>
+			<dict>
+				<key>_entry</key>
+				<string>kept</string>
+				<key>path</key>
+				<string>/Applications/Example.app</string>
+				<key>type</key>
+				<string>file</string>
+			</dict>
+		</array>
+		<key>name</key>
+		<string>Underscore</string>
+		<key>nested</key>
+		<dict>
+			<key>_inner</key>
+			<string>kept</string>
+			<key>notes</key>
+			<string>kept</string>
+		</dict>
+		<key>ratio</key>
+		<real>1.5</real>
+		<key>trailing_</key>
+		<string>kept</string>
+		<key>unattended_install</key>
+		<true/>
+		<key>version</key>
+		<string>1.0</string>
+	</dict>
+	<dict>
+		<key>catalogs</key>
+		<array>
+			<string>testing</string>
+		</array>
+		<key>installer_type</key>
+		<string>nopkg</string>
+		<key>name</key>
+		<string></string>
+		<key>version</key>
+		<string>1.0</string>
+	</dict>
+</array>
+</plist>

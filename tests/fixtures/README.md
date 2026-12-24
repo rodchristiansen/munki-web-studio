@@ -27,6 +27,13 @@ Rebuild both from the repository root:
 python3 -I tests/fixtures/build_repo_fixture.py && /usr/local/munki/makecatalogs -s tests/fixtures/repo
 ```
 
+## `makecatalogs/`
+
+`repo/` is a made-up pkgsinfo with `_` keys, `notes`, an empty name and no name.
+`official/` and `fork/` hold the catalogs written from it with `--skip-pkg-check`
+by `makecatalogs` built from munki/munki 7.4.3 and from rodchristiansen/munki,
+which also stamps `loop_fingerprint`.
+
 ## `codec/`
 
 The single files from the codec spike, used by codec round-trip tests.

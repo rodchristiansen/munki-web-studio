@@ -2,6 +2,7 @@
 must pass before it replaces the repository's catalogs."""
 
 import plistlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 from xml.parsers.expat import ExpatError
@@ -40,9 +41,9 @@ def key(item: dict[str, Any]) -> tuple[str, str]:
     return str(item.get("name", "")), str(item.get("version", ""))
 
 
-# What makecatalogs changes between a pkginfo and its catalog entry. Anything
-# else in an entry must match the pkginfo exactly.
-DROPPED_KEYS = frozenset({"notes", "_metadata"})
+# What makecatalogs changes between a pkginfo and its catalog entry: it leaves
+# out `notes` and top-level keys starting with `_`, and may add ADDED_KEYS.
+# Anything else in an entry must match the pkginfo exactly.
 ADDED_KEYS: dict[str, type] = {"loop_fingerprint": str}
 
 
@@ -75,8 +76,12 @@ def same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
-def _comparable(item: dict[str, Any], drop: frozenset[str]) -> dict[str, Any]:
-    return {k: v for k, v in item.items() if k not in drop}
+def _dropped(key: str) -> bool:
+    return key == "notes" or key.startswith("_")
+
+
+def _without(item: dict[str, Any], drop: Callable[[str], bool]) -> dict[str, Any]:
+    return {k: v for k, v in item.items() if not drop(k)}
 
 
 def check_output(folder: Path, sources: list[dict[str, Any]]) -> dict[str, int]:
@@ -90,7 +95,10 @@ def check_output(folder: Path, sources: list[dict[str, Any]]) -> dict[str, int]:
     catalog's item count."""
     expected: dict[str, list[dict[str, Any]]] = {ALL: []}
     for source in sources:
-        comparable = _comparable(source, DROPPED_KEYS)
+        # makecatalogs skips a pkginfo with no name key; an empty name is kept.
+        if "name" not in source:
+            continue
+        comparable = _without(source, _dropped)
         expected[ALL].append(comparable)
         listed = source.get("catalogs", [])
         for name in cast(list[Any], listed) if isinstance(listed, list) else []:
@@ -111,7 +119,7 @@ def check_output(folder: Path, sources: list[dict[str, Any]]) -> dict[str, int]:
             for added, kind in ADDED_KEYS.items():
                 if added in item and not isinstance(item[added], kind):
                     raise CatalogError(f"{path.name}: {added} has the wrong type")
-            body = _comparable(item, frozenset(ADDED_KEYS))
+            body = _without(item, ADDED_KEYS.__contains__)
             match = next((i for i, want in enumerate(remaining) if same(want, body)), None)
             if match is None:
                 label = " ".join(key(item)).strip() or "an item"
