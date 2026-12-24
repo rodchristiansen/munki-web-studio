@@ -107,25 +107,56 @@ class OIDCClient:
     def verify(self, id_token: str, nonce: str | None) -> Claims:
         """Check signature, issuer, audience and expiry; the nonce too when one was sent."""
         try:
-            try:
-                token = jwt.decode(id_token, self.keys(), algorithms=["RS256", "ES256", "PS256"])
-            except JoseError:
-                token = jwt.decode(
-                    id_token, self.keys(refresh=True), algorithms=["RS256", "ES256", "PS256"]
-                )
-            checks: dict[str, Any] = {
-                "iss": {"essential": True, "value": self.settings.issuer},
-                "aud": {"essential": True, "values": self.settings.audiences},
-                "sub": {"essential": True},
-                "exp": {"essential": True},
-            }
-            if nonce is not None:
-                checks["nonce"] = {"essential": True, "value": nonce}
-            registry = jwt.JWTClaimsRegistry(**checks)
-            registry.validate(token.claims)
+            claims = self._checked(id_token, self.settings.audiences, nonce)
         except JoseError as error:
             raise SignInError(f"The ID token is not valid: {error}") from error
-        claims = token.claims
+        return self._person(claims)
+
+    def verify_access(self, token: str) -> tuple[Claims, int]:
+        """Check an access token the provider issued for MCP, and return who it
+        is for and when it expires. An ID token has no scope claim, so one cannot
+        stand in for it."""
+        try:
+            # Anyone can send a token, so an unknown key refetches at most once a minute.
+            claims = self._checked(token, [self.settings.mcp_audience], None, refetch_after=60)
+        except (JoseError, ValueError, TypeError) as error:
+            raise SignInError(f"The access token is not valid: {error}") from error
+        raw: Any = claims.get("scp") or claims.get("scope") or []
+        held = (
+            raw.split()
+            if isinstance(raw, str)
+            else [str(v) for v in cast(list[Any], raw)]
+            if isinstance(raw, list)
+            else []
+        )
+        scope = self.settings.mcp_scope
+        if scope not in held and scope.rsplit("/", 1)[-1] not in held:
+            raise SignInError("The access token does not carry the MCP scope")
+        return self._person(claims), int(claims["exp"])
+
+    def _checked(
+        self, encoded: str, audiences: list[str], nonce: str | None, refetch_after: float = 0
+    ) -> dict[str, Any]:
+        algorithms = ["RS256", "ES256", "PS256"]
+        try:
+            token = jwt.decode(encoded, self.keys(), algorithms=algorithms)
+        except JoseError:
+            if time.time() - self._keys_at < refetch_after:
+                raise
+            token = jwt.decode(encoded, self.keys(refresh=True), algorithms=algorithms)
+        checks: dict[str, Any] = {
+            "iss": {"essential": True, "value": self.settings.issuer},
+            "aud": {"essential": True, "values": audiences},
+            "sub": {"essential": True},
+            "exp": {"essential": True},
+        }
+        if nonce is not None:
+            checks["nonce"] = {"essential": True, "value": nonce}
+        registry = jwt.JWTClaimsRegistry(**checks)
+        registry.validate(token.claims)
+        return token.claims
+
+    def _person(self, claims: dict[str, Any]) -> Claims:
         raw_values = claims.get(self.settings.role_claim, [])
         values = (
             [str(v) for v in cast(list[Any], raw_values)]

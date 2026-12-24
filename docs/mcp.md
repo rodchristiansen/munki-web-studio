@@ -40,6 +40,40 @@ and audit apply exactly as they do in the browser.
    payload hashes are returned only when asked for by name.
 6. **No execution.** No tool runs installer payloads, scripts, or shell commands.
 
+## Signing in from the client
+
+A client can use a token from the studio's command line, or sign in by itself.
+For the second, set two more values in `[auth]`:
+
+```toml
+mcp_audience = "<the aud claim of access tokens for this studio>"
+mcp_scope = "api://<application-id>/mcp"
+```
+
+With both set, the studio publishes OAuth protected resource metadata
+([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)) at
+`/.well-known/oauth-protected-resource/mcp`, names it in the `401` answer from
+`/mcp`, and accepts the provider's access tokens there. The provider is the
+authorization server; the studio issues no OAuth tokens of its own.
+
+In the provider:
+
+- Expose an API with that scope, as a delegated permission. Using the same
+  application registration as the browser sign-in keeps a person's `sub`, and so
+  their drafts, the same in both.
+- Put the roles or groups named by `role_claim` in its access tokens.
+- Register the MCP client, unless the provider lets clients register themselves.
+
+A token is accepted only when the provider signed it, for the configured issuer
+and audience, it has not expired, and its `scp` or `scope` claim holds the scope
+(the whole value, or the part after the last `/`). That refuses ID tokens and
+tokens an application gets for itself. It works on `/mcp` only, never on the web
+API, so it can read and draft but not save.
+
+The studio does not hold a session for these tokens: signing out of the studio
+does not end them, and access lasts until the token expires. The audit log gets
+one `token` entry for each.
+
 ## Tools
 
 | Tool                  | Kind  | Purpose                                                            |

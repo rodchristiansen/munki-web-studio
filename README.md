@@ -242,6 +242,10 @@ client's configuration with:
 mwsctl token --url https://studio.example.org
 ```
 
+Clients that run the OAuth flow themselves can find the sign-in provider on their
+own instead. Set `mcp_audience` and `mcp_scope` in `[auth]`; see
+[docs/mcp.md](docs/mcp.md#signing-in-from-the-client).
+
 ## Command line
 
 `mwsctl` works on a repository folder directly, with no server. Find packages
