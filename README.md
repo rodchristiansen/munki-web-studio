@@ -166,7 +166,8 @@ items still in a catalog that no pkginfo puts there. Generate catalogs runs
 at the revision it was started on. The studio does not trust the
 worker with what clients install. It compares every catalog entry with its own
 reading of the pkginfo, field for field, allowing only the keys `makecatalogs`
-drops (`notes`, `_metadata`) or adds (`loop_fingerprint`). Values must match in type too,
+drops (`notes` and top-level keys starting with `_`) or adds (`loop_fingerprint`). A
+pkginfo with no `name` key is not expected in any catalog. Values must match in type too,
 so `true` never passes for `1`. Each catalog must hold exactly the pkginfo that
 list it, no other catalog may appear, and every file must be an XML plist in
 exactly the form `makecatalogs` writes. The check and the swap use the same

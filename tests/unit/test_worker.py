@@ -46,7 +46,9 @@ for path in sorted((staging / "pkgsinfo").rglob("*")):
         continue
     if not isinstance(item, dict):
         continue
-    item = {k: v for k, v in item.items() if k not in ("notes", "_metadata")}
+    if "name" not in item:
+        continue
+    item = {k: v for k, v in item.items() if k != "notes" and not k.startswith("_")}
     item["loop_fingerprint"] = "fake"
     TAMPER
     catalogs["all"].append(item)
