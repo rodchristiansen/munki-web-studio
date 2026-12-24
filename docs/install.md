@@ -61,11 +61,13 @@ To upgrade, change `STUDIO_IMAGE` to the new release's digest and run
 ## Releases
 
 Each release on GitHub lists the image digest to put in `STUDIO_IMAGE`, and
-carries the Python package. The unsigned Mac worker installer is built on a Mac
-and added with `scripts/attach-worker-pkg.sh <tag>`, since CI runs only on Linux. A release
-is made by pushing a tag `v<version>` that matches `pyproject.toml`; the
-Release workflow refuses a tag that doesn't match. Running the workflow by
-hand builds and checks everything without publishing.
+carries a `compose.yaml` already pinned to it and the Python package. The
+unsigned Mac worker installer is built on a Mac and added with
+`scripts/attach-worker-pkg.sh <tag>`, since CI runs only on Linux.
+
+A release is a tag named for its date and time, `YYYY.MM.DD.HHMM`, the same as
+the version in `pyproject.toml`. Set that version, merge it, then tag the merged
+commit. The Release workflow runs only for such a tag and stops if the two differ.
 
 ## The Mac worker (optional)
 
@@ -81,7 +83,7 @@ The pkg is unsigned. Sign it with your own Developer ID Installer identity
 before giving it to another Mac:
 
 ```sh
-productsign --sign "Developer ID Installer: Your Name (TEAMID)" dist/MunkiWebStudioWorker-0.1.0-arm64.pkg MunkiWebStudioWorker.pkg
+productsign --sign "Developer ID Installer: Your Name (TEAMID)" dist/MunkiWebStudioWorker-<version>-arm64.pkg MunkiWebStudioWorker.pkg
 ```
 
 It installs `/usr/local/munki-web-studio-worker`, with its own Python, and a
