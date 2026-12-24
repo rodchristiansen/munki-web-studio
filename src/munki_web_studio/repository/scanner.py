@@ -168,17 +168,27 @@ def scan(repo: Repository, index: Index, *, full: bool = False) -> ScanResult:
         )
         result.removed = len(gone)
         result.changed += gone
+        finished = dt.datetime.now(dt.UTC).isoformat()
+        previous = db.execute("SELECT recent FROM scans WHERE repo_id = ?", (repo.id,)).fetchone()
+        now_changed = set(result.changed)
+        earlier = (
+            [c for c in json.loads(previous["recent"]) if c[0] not in now_changed]
+            if previous
+            else []
+        )
+        recent = [[path, finished] for path in result.changed] + earlier
         db.execute(
-            "INSERT OR REPLACE INTO scans VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO scans VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 repo.id,
                 started,
-                dt.datetime.now(dt.UTC).isoformat(),
+                finished,
                 result.files,
                 result.read,
                 result.removed,
                 # Only the most recent paths; enough for a browser to spot its own file.
                 json.dumps(result.changed[:500]),
+                json.dumps(recent[:200]),
             ),
         )
     return result

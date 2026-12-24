@@ -1917,6 +1917,25 @@
         "title": "PublishingInfo",
         "type": "object"
       },
+      "RecentChange": {
+        "properties": {
+          "at": {
+            "description": "When the scan that found it finished",
+            "title": "At",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "at"
+        ],
+        "title": "RecentChange",
+        "type": "object"
+      },
       "ReferenceInfo": {
         "properties": {
           "condition": {
@@ -2060,6 +2079,14 @@
             "default": 0,
             "title": "Read",
             "type": "integer"
+          },
+          "recent_changes": {
+            "description": "The latest changes from this and earlier scans, newest first",
+            "items": {
+              "$ref": "#/components/schemas/RecentChange"
+            },
+            "title": "Recent Changes",
+            "type": "array"
           },
           "removed": {
             "default": 0,

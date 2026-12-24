@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, setCsrfToken, type GitInfo, type ObjectDetail, type ObjectSummary, type Package, type RepositoryInfo, type SessionInfo } from "./api/client";
 import { Activity } from "./components/Activity";
 import { Brand } from "./components/Brand";
@@ -16,6 +16,8 @@ import { studioUrl } from "./base";
 import { readState, toSearch, type WorkspaceState } from "./url";
 
 const POLL_MS = 15_000;
+/** Sorts after every time: set from a save until the scan that follows it. */
+const SAVING = "~";
 const EDIT_ROLES = new Set(["Editor", "Publisher", "Administrator"]);
 
 type Load<T> = { status: "loading" } | { status: "ready"; value: T } | { status: "error"; message: string };
@@ -83,7 +85,9 @@ export function App() {
   // Poll for scans, so edits made by other tools show up while the page is open.
   const [generation, setGeneration] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-  const [lastScan, setLastScan] = useState<string | null>(null);
+  const lastChange = useRef<{ repo: string; at: string } | null>(null);
+  // Changes up to this time are this page's own save, so they need no notice.
+  const ownChangesUntil = useRef("");
 
   const loadRepos = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -110,19 +114,29 @@ export function App() {
 
   const scan = repo?.last_scan;
   useEffect(() => {
-    if (!scan) return;
-    const changed = scan.changed ?? [];
-    if (lastScan !== null && scan.finished_at !== lastScan && changed.length > 0) {
+    if (!scan || !repoId) return;
+    const recent = scan.recent_changes ?? [];
+    const at = recent[0]?.at ?? "";
+    const seen = lastChange.current;
+    lastChange.current = { repo: repoId, at };
+    if (seen?.repo === repoId && at > seen.at) {
       const open = [readState().path, readState().manifest].filter(Boolean);
-      if (changed.some((p) => open.includes(p))) setNotice("This file changed on disk and was reloaded.");
+      const since = seen.at > ownChangesUntil.current ? seen.at : ownChangesUntil.current;
+      if (recent.some((c) => c.at > since && open.includes(c.path))) setNotice("This file changed on disk and was reloaded.");
       setGeneration((g) => g + 1);
     }
-    setLastScan(scan.finished_at);
-  }, [scan, lastScan]);
+  }, [scan, repoId]);
 
   async function rescanNow() {
     if (!repoId) return;
-    await api.POST("/api/repositories/{repo_id}/rescan", { params: { path: { repo_id: repoId } } });
+    let finished = "";
+    try {
+      const { data } = await api.POST("/api/repositories/{repo_id}/rescan", { params: { path: { repo_id: repoId } } });
+      finished = data?.finished_at ?? "";
+    } catch {
+      // loadRepos reports a server that cannot be reached.
+    }
+    if (ownChangesUntil.current === SAVING) ownChangesUntil.current = finished;
     await loadRepos();
   }
 
@@ -400,6 +414,7 @@ export function App() {
             setReviewing(false);
             setNotice(`Saved ${files} ${files === 1 ? "file" : "files"} to the repository.`);
             if (git?.enabled) setCommitting(saved);
+            ownChangesUntil.current = SAVING;
             void rescanNow();
             setGeneration((g) => g + 1);
           }}

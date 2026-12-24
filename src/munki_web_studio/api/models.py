@@ -61,6 +61,11 @@ class ObjectDetail(ObjectSummary):
     )
 
 
+class RecentChange(BaseModel):
+    path: str
+    at: str = Field(description="When the scan that found it finished")
+
+
 class ScanSummary(BaseModel):
     started_at: str
     finished_at: str
@@ -69,6 +74,10 @@ class ScanSummary(BaseModel):
     removed: int = 0
     changed: list[str] = Field(
         default_factory=lambda: [], description="Paths read or removed by this scan"
+    )
+    recent_changes: list[RecentChange] = Field(
+        default_factory=lambda: [],
+        description="The latest changes from this and earlier scans, newest first",
     )
 
 

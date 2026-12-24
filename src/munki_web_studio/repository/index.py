@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 # Bump when the stored fields change; an index with another version is rebuilt.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS objects (
@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS scans (
     files INTEGER NOT NULL,
     read INTEGER NOT NULL,
     removed INTEGER NOT NULL,
-    changed TEXT NOT NULL DEFAULT '[]'
+    changed TEXT NOT NULL DEFAULT '[]',
+    -- [path, time] pairs kept from one scan to the next, newest first: a page that
+    -- polls less often than the scanner runs would miss a change in `changed`.
+    recent TEXT NOT NULL DEFAULT '[]'
 );
 """
 
@@ -143,6 +146,7 @@ class Index:
             return None
         scan = dict(row)
         scan["changed"] = json.loads(scan["changed"])
+        scan["recent"] = json.loads(scan["recent"])
         return scan
 
 
