@@ -14,6 +14,7 @@ from munki_web_studio.api.models import (
     Package,
     PackagePage,
     PackageVersion,
+    RecentChange,
     ReferenceInfo,
     RepositoryInfo,
     ScanSummary,
@@ -85,6 +86,7 @@ def _scan_summary(scan: dict[str, Any]) -> ScanSummary:
         read=scan["read"],
         removed=scan["removed"],
         changed=scan["changed"],
+        recent_changes=[RecentChange(path=path, at=at) for path, at in scan["recent"]],
     )
 
 

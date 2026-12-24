@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 
-const repo = { id: "main", name: "Main repository", writable: false, last_scan: null as null | { started_at: string; finished_at: string; files: number; read: number; removed: number; changed: string[] } };
+const repo = { id: "main", name: "Main repository", writable: false, last_scan: null as null | { started_at: string; finished_at: string; files: number; read: number; removed: number; changed: string[]; recent_changes: { path: string; at: string }[] } };
 const packages = [
   {
     name: "ExampleBrowser",
@@ -70,6 +70,24 @@ describe("packages workspace", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(await screen.findByRole("combobox", { name: "Version" })).toHaveValue("pkgsinfo/apps/ExampleBrowser-135.0.plist");
+  });
+
+  it("reloads an open file that changed, even when a later scan found nothing", async () => {
+    const path = "pkgsinfo/apps/ExampleBrowser-136.0.plist";
+    const scanned = { started_at: "1", finished_at: "1", files: 3, read: 0, removed: 0, changed: [] as string[], recent_changes: [{ path, at: "1" }] };
+    repo.last_scan = scanned;
+    try {
+      window.history.replaceState(null, "", `/?path=${encodeURIComponent(path)}`);
+      render(<App />);
+      await screen.findByRole("heading", { level: 2, name: "ExampleBrowser" });
+      expect(screen.queryByText(/changed on disk/)).not.toBeInTheDocument();
+      // The change was found at 2; the scan the page sees next finished at 3.
+      repo.last_scan = { ...scanned, finished_at: "3", recent_changes: [{ path, at: "2" }] };
+      await userEvent.click(screen.getByRole("button", { name: "Rescan now" }));
+      expect(await screen.findByText(/changed on disk/)).toBeInTheDocument();
+    } finally {
+      repo.last_scan = null;
+    }
   });
 
   it("searches through the API", async () => {

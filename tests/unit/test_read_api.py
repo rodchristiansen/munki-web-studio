@@ -2,6 +2,7 @@ import json
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -185,6 +186,31 @@ def test_rescan_finds_outside_edits(client: TestClient, tmp_path: Path) -> None:
     assert after != before
     repos = client.get("/api/repositories").json()
     assert repos[0]["last_scan"]["changed"] == ["manifests/site_default"]
+
+
+def test_a_later_scan_does_not_hide_a_change(client: TestClient, tmp_path: Path) -> None:
+    import os
+
+    headers = {"X-CSRF-Token": client.get("/api/session").json()["csrf_token"]}
+
+    def rescan() -> dict[str, Any]:
+        return client.post("/api/repositories/fixture/rescan", headers=headers).json()
+
+    def edit(path: str) -> None:
+        target = tmp_path / "repo" / path
+        target.write_bytes(target.read_bytes() + b"\n")
+        os.utime(target, ns=(10**18, 10**18))
+
+    edit("manifests/site_default")
+    found = rescan()
+    edit("pkgsinfo/apps/browsers/ExampleBrowser-136.0.plist")
+    rescan()
+    later = rescan()
+
+    assert later["changed"] == []
+    assert later["recent_changes"][0]["path"].startswith("pkgsinfo/apps/browsers/ExampleBrowser")
+    change = later["recent_changes"][1]
+    assert change == {"path": "manifests/site_default", "at": found["finished_at"]}
 
 
 def test_background_watcher_picks_up_changes(tmp_path: Path) -> None:

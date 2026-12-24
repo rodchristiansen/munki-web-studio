@@ -1575,6 +1575,16 @@ export interface components {
              */
             unpublished_changes: boolean;
         };
+        /** RecentChange */
+        RecentChange: {
+            /**
+             * At
+             * @description When the scan that found it finished
+             */
+            at: string;
+            /** Path */
+            path: string;
+        };
         /** ReferenceInfo */
         ReferenceInfo: {
             /** Condition */
@@ -1643,6 +1653,11 @@ export interface components {
              * @default 0
              */
             read: number;
+            /**
+             * Recent Changes
+             * @description The latest changes from this and earlier scans, newest first
+             */
+            recent_changes?: components["schemas"]["RecentChange"][];
             /**
              * Removed
              * @default 0
