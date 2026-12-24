@@ -46,6 +46,7 @@ class CatalogDetail(CatalogSummary):
     members: list[CatalogItem]
     missing: list[CatalogItem]
     extra: list[CatalogItem]
+    unnamed: list[CatalogItem]
 
 
 Key = tuple[str, str]
@@ -53,13 +54,26 @@ Key = tuple[str, str]
 
 def _expected(index: Index, repo: Repository) -> dict[str, list[tuple[Key, str]]]:
     """Catalog name to (name, version) and path of each readable pkginfo that
-    lists it. Two pkginfo with the same name and version both count."""
+    lists it. Two pkginfo with the same name and version both count. As in
+    makecatalogs, an empty name counts and a missing one does not."""
     found: dict[str, list[tuple[Key, str]]] = {}
     for obj in index.all(repo.id, "pkginfo"):
-        if obj.status != "ok" or not obj.name:
+        if obj.status != "ok" or obj.name is None:
             continue
         for name in dict.fromkeys([*obj.catalogs, catalogs.ALL]):
             found.setdefault(name, []).append(((obj.name, obj.version or ""), obj.path))
+    return found
+
+
+def _unnamed(index: Index, repo: Repository) -> dict[str, list[tuple[Key, str]]]:
+    """The same for the pkginfo whose name is empty or missing, so that someone
+    can find them and give them one."""
+    found: dict[str, list[tuple[Key, str]]] = {}
+    for obj in index.all(repo.id, "pkginfo"):
+        if obj.status != "ok" or (obj.name or "").strip():
+            continue
+        for name in dict.fromkeys([*obj.catalogs, catalogs.ALL]):
+            found.setdefault(name, []).append(((obj.name or "", obj.version or ""), obj.path))
     return found
 
 
@@ -72,6 +86,7 @@ def _actual(repo: Repository, path: str) -> list[Key]:
 
 def _build(index: Index, repo: Repository) -> list[CatalogDetail]:
     expected = _expected(index, repo)
+    unnamed = _unnamed(index, repo)
     files = {catalogs.name_of(o.path): o for o in index.all(repo.id, "catalog")}
     details: list[CatalogDetail] = []
     for name in sorted({*files, *expected}, key=lambda n: (n != catalogs.ALL, n.lower())):
@@ -85,6 +100,8 @@ def _build(index: Index, repo: Repository) -> list[CatalogDetail]:
                 actual = _actual(repo, obj.path)
             except (ParseError, catalogs.CatalogError, PathEscapeError, OSError) as failure:
                 error = str(failure)
+        nameless = unnamed.get(name, [])
+        paths = dict(nameless) | paths
         have, want = Counter(actual), Counter(k for k, _ in wanted)
         details.append(
             CatalogDetail(
@@ -105,6 +122,7 @@ def _build(index: Index, repo: Repository) -> list[CatalogDetail]:
                     CatalogItem(name=k[0], version=k[1], pkginfo=None)
                     for k in (have - want).elements()
                 ],
+                unnamed=[CatalogItem(name=k[0], version=k[1], pkginfo=p) for k, p in nameless],
             )
         )
     return details

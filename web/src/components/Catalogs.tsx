@@ -239,22 +239,29 @@ function Catalog({
   detail: CatalogDetail;
   onOpenPackage: (path: string) => void;
 }) {
-  const item = (m: CatalogDetail["members"][number], i: number) => (
-    <li key={`${m.name}-${m.version}-${i}`}>
-      {m.pkginfo ? (
-        <button
-          type="button"
-          className="link"
-          onClick={() => m.pkginfo && onOpenPackage(m.pkginfo)}
-        >
-          {m.name}
-        </button>
-      ) : (
-        <span>{m.name}</span>
-      )}
-      <small>{m.version}</small>
-    </li>
-  );
+  const item = (m: CatalogDetail["members"][number], i: number) => {
+    const label = m.name.trim()
+      ? m.name
+      : m.pkginfo
+        ? `No name: ${m.pkginfo}`
+        : "No name";
+    return (
+      <li key={`${m.name}-${m.version}-${i}`}>
+        {m.pkginfo ? (
+          <button
+            type="button"
+            className="link"
+            onClick={() => m.pkginfo && onOpenPackage(m.pkginfo)}
+          >
+            {label}
+          </button>
+        ) : (
+          <span>{label}</span>
+        )}
+        <small>{m.version}</small>
+      </li>
+    );
+  };
   return (
     <>
       <div className="object-title">
@@ -291,6 +298,13 @@ function Catalog({
             </>
           )}
           <p className="muted">Generating catalogs brings this up to date.</p>
+        </section>
+      )}
+      {detail.unnamed.length > 0 && (
+        <section className="editor-section" aria-label="Pkginfo with no name">
+          <h3>Pkginfo with no name</h3>
+          <p className="muted">Open each one and give it a name.</p>
+          <ul className="manifest-list">{detail.unnamed.map(item)}</ul>
         </section>
       )}
       <section className="editor-section">
