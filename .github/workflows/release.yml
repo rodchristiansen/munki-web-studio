@@ -2,14 +2,17 @@ name: Release
 
 # A version tag, YYYY.MM.DD.HHMM, matching pyproject.toml, builds and publishes
 # the artifacts from that commit: the container image (to GitHub's registry),
-# the Python package, and a GitHub release with notes and a Compose file pinned
-# to the image. Nothing else starts this workflow. CI runs only on
-# ubuntu-latest; the Mac worker installer is built on a Mac and added to the
-# release with scripts/attach-worker-pkg.sh.
+# the Python package, the Mac worker installer, and a GitHub release
+# with notes and a Compose file pinned to the image.
+#
+# Running it by hand is a dry run: it builds and tests the package, the image and
+# the worker installer with a read-only token. It never signs in to the registry,
+# pushes or releases; the jobs that do run only for a pushed tag.
 on:
   push:
     tags:
       - "[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +20,8 @@ permissions:
 jobs:
   version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -24,7 +29,13 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
-      - run: scripts/release-version.sh "$GITHUB_REF_NAME"
+      - id: version
+        run: |
+          version=$GITHUB_REF_NAME
+          [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ] ||
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          scripts/release-version.sh "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   python:
     needs: version
@@ -45,13 +56,26 @@ jobs:
       - run: uv python install 3.14
       - run: cd web && pnpm install --frozen-lockfile && pnpm build
       - run: uv build --out-dir dist
-      - run: scripts/check-package.sh dist/*.whl "$GITHUB_REF_NAME"
+      - run: scripts/check-package.sh dist/*.whl "${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python
           path: dist/
 
+  image-check:
+    # The dry run's image: built and started, never pushed.
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: docker build -t studio:release .
+      - run: deploy/smoke.sh studio:release
+
   image:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: version
     runs-on: ubuntu-latest
     permissions:
@@ -69,21 +93,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - id: push
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           image=ghcr.io/${GITHUB_REPOSITORY,,}
-          docker tag studio:release "$image:$GITHUB_REF_NAME"
+          docker tag studio:release "$image:$VERSION"
           # The registry can deny a first push that borrows layers from another
           # image on the runner; the second push finds its own layers there.
-          docker push "$image:$GITHUB_REF_NAME" || docker push "$image:$GITHUB_REF_NAME"
+          docker push "$image:$VERSION" || docker push "$image:$VERSION"
           # The local tag has a digest entry too; take the registry's.
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_REF_NAME" | grep -m1 "^$image@sha256:")
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$VERSION" | grep -m1 "^$image@sha256:")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
+  worker:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/worker.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
   release:
-    needs: [python, image]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, python, image, worker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -91,12 +127,19 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
+      - name: Check the pinned image can be pulled
+        env:
+          IMAGE: ${{ needs.image.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$IMAGE" in ghcr.io/*@sha256:*) ;; *) echo "No registry digest: $IMAGE" >&2; exit 1 ;; esac
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE"
       - env:
           IMAGE: ${{ needs.image.outputs.digest }}
         run: |
           sed "s|^    image: .*|    image: \${STUDIO_IMAGE:-$IMAGE}|" deploy/compose.yaml > compose.yaml
           grep -qF "$IMAGE" compose.yaml
-          case "$IMAGE" in ghcr.io/*@sha256:*) ;; *) echo "No registry digest: $IMAGE" >&2; exit 1 ;; esac
           cat > notes.md <<NOTES
           The attached compose.yaml is pinned to this release's image:
 
@@ -104,15 +147,16 @@ jobs:
           STUDIO_IMAGE=$IMAGE
           \`\`\`
 
-          See docs/install.md. The Mac worker installer is attached once it is built on a Mac. It is unsigned; sign it with your own Developer ID Installer identity before deploying it.
+          See docs/install.md. The Mac worker installer (Apple silicon) is attached. It is unsigned; sign it with your own Developer ID Installer identity before deploying it.
           NOTES
       - env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: >
-          gh release create "$GITHUB_REF_NAME" --verify-tag
-          --title "Munki Web Studio $GITHUB_REF_NAME"
+          gh release create "$VERSION" --verify-tag
+          --title "Munki Web Studio $VERSION"
           --generate-notes --notes-file notes.md
-          artifacts/python/* compose.yaml
+          artifacts/python/* artifacts/worker/*.pkg compose.yaml
 
   pypi:
     # Publishes only when the repository variable PUBLISH_PYPI is "true" and

@@ -1,0 +1,71 @@
+name: Worker installer
+
+# Builds the Mac worker installer, installs it on the runner and starts the worker. The
+# release workflow calls this; pull requests that touch the packaging run it too.
+# Its token can only read.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - ".github/workflows/worker.yml"
+      - "packaging/**"
+      - "pyproject.toml"
+      - "uv.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  # Apple silicon. The installer is unsigned: signing it needs a Developer ID
+  # Installer certificate, which this repository does not hold.
+  worker:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: version
+        shell: bash
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          version=${INPUT:-$(sed -n 's/^version = "\([^"]*\)".*/\1/p' pyproject.toml)}
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: packaging/macos/build-worker-pkg.sh
+      - name: Install the pkg and start the worker
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prefix=/usr/local/munki-web-studio-worker
+          label=io.github.rodchristiansen.munki-web-studio.worker
+          sudo installer -pkg dist/*.pkg -target /
+          plain=$(printf '%s\n' "$VERSION" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
+          # From a folder the worker account can read, as launchd starts it in /.
+          reported=$(cd / && sudo -u _mwsworker "$prefix/venv/bin/mwsctl" --version)
+          [ "$reported" = "mwsctl $plain" ] || { echo "The installed worker reports '$reported'" >&2; exit 1; }
+          # Nothing listens on this address: the worker has to start and try it.
+          printf 'STUDIO_URL=http://127.0.0.1:9\nWORKER_ID=ci\n' | sudo tee "$prefix/worker.conf" >/dev/null
+          echo not-a-real-token | sudo tee "$prefix/worker.token" >/dev/null
+          sudo launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"
+          sleep 15
+          sudo launchctl bootout "system/$label" || true
+          cat /Library/Logs/munki-web-studio-worker.log
+          grep -q 'ConnectError' /Library/Logs/munki-web-studio-worker.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: worker
+          path: dist/*.pkg
+          if-no-files-found: error
