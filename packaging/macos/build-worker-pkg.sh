@@ -40,6 +40,10 @@ uv pip install --python "$tree/venv/bin/python" "$work"/dist/*.whl >/dev/null
 built_home=$(dirname "$interpreter")
 final_home="$prefix${built_home#"$tree"}"
 sed -i '' "s|^home = .*|home = $final_home|" "$tree/venv/pyvenv.cfg"
+# uv links the venv's interpreter, and a minor-version alias beside it, by their
+# build paths. Point the first at the installed location and drop the alias.
+ln -sfn "$final_home/python3" "$tree/venv/bin/python"
+find "$tree/python" -maxdepth 1 -type l -delete
 install -m 0755 packaging/macos/run-worker "$tree/run-worker"
 install -m 0644 packaging/macos/worker.conf.example "$tree/worker.conf.example"
 

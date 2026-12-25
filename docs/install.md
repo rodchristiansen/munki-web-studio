@@ -61,13 +61,14 @@ To upgrade, change `STUDIO_IMAGE` to the new release's digest and run
 ## Releases
 
 Each release on GitHub lists the image digest to put in `STUDIO_IMAGE`, and
-carries a `compose.yaml` already pinned to it and the Python package. The
-unsigned Mac worker installer is built on a Mac and added with
-`scripts/attach-worker-pkg.sh <tag>`, since CI runs only on Linux.
+carries a `compose.yaml` already pinned to it, the Python package and the
+unsigned Mac worker installer for Apple silicon. For an Intel Mac, run
+`scripts/attach-worker-pkg.sh <tag>` on one.
 
 A release is a tag named for its date and time, `YYYY.MM.DD.HHMM`, the same as
 the version in `pyproject.toml`. Set that version, merge it, then tag the merged
-commit. The Release workflow runs only for such a tag and stops if the two differ.
+commit. The Release workflow publishes only for such a tag and stops if the two
+differ. Starting it by hand is a dry run that publishes no release.
 
 ## The Mac worker (optional)
 

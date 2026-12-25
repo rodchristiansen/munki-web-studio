@@ -2,21 +2,30 @@ name: Release
 
 # A version tag, YYYY.MM.DD.HHMM, matching pyproject.toml, builds and publishes
 # the artifacts from that commit: the container image (to GitHub's registry),
-# the Python package, and a GitHub release with notes and a Compose file pinned
-# to the image. Nothing else starts this workflow. CI runs only on
-# ubuntu-latest; the Mac worker installer is built on a Mac and added to the
-# release with scripts/attach-worker-pkg.sh.
+# the Python package, the Mac worker installer, and a GitHub release
+# with notes and a Compose file pinned to the image.
+#
+# Running it by hand is a dry run of the same jobs: the image goes to a separate
+# "-dryrun" package, the release files are kept as a workflow artifact, and no
+# release or Python package is published.
 on:
   push:
     tags:
       - "[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  # Only a pushed tag publishes anything.
+  PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+
 jobs:
   version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -24,7 +33,12 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
-      - run: scripts/release-version.sh "$GITHUB_REF_NAME"
+      - id: version
+        run: |
+          version=$GITHUB_REF_NAME
+          [ "$PUBLISH" = true ] || version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          scripts/release-version.sh "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   python:
     needs: version
@@ -45,7 +59,7 @@ jobs:
       - run: uv python install 3.14
       - run: cd web && pnpm install --frozen-lockfile && pnpm build
       - run: uv build --out-dir dist
-      - run: scripts/check-package.sh dist/*.whl "$GITHUB_REF_NAME"
+      - run: scripts/check-package.sh dist/*.whl "${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python
@@ -69,21 +83,68 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - id: push
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           image=ghcr.io/${GITHUB_REPOSITORY,,}
-          docker tag studio:release "$image:$GITHUB_REF_NAME"
+          [ "$PUBLISH" = true ] || image=$image-dryrun
+          docker tag studio:release "$image:$VERSION"
           # The registry can deny a first push that borrows layers from another
           # image on the runner; the second push finds its own layers there.
-          docker push "$image:$GITHUB_REF_NAME" || docker push "$image:$GITHUB_REF_NAME"
+          docker push "$image:$VERSION" || docker push "$image:$VERSION"
           # The local tag has a digest entry too; take the registry's.
-          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_REF_NAME" | grep -m1 "^$image@sha256:")
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$VERSION" | grep -m1 "^$image@sha256:")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
+  # Apple silicon. The installer is unsigned: signing it needs a Developer ID
+  # Installer certificate, which this repository does not hold.
+  worker:
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: packaging/macos/build-worker-pkg.sh
+      - name: Install the pkg and start the worker
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          prefix=/usr/local/munki-web-studio-worker
+          label=io.github.rodchristiansen.munki-web-studio.worker
+          sudo installer -pkg dist/*.pkg -target /
+          plain=$(printf '%s\n' "$VERSION" | sed -E 's/(^|\.)0+([0-9])/\1\2/g')
+          reported=$(sudo -u _mwsworker "$prefix/venv/bin/mwsctl" --version)
+          [ "$reported" = "mwsctl $plain" ] || { echo "The installed worker reports '$reported'" >&2; exit 1; }
+          # Nothing listens on this address: the worker has to start and try it.
+          printf 'STUDIO_URL=http://127.0.0.1:9\nWORKER_ID=ci\n' | sudo tee "$prefix/worker.conf" >/dev/null
+          echo not-a-real-token | sudo tee "$prefix/worker.token" >/dev/null
+          sudo launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"
+          sleep 15
+          sudo launchctl bootout "system/$label" || true
+          cat /Library/Logs/munki-web-studio-worker.log
+          grep -q 'ConnectError' /Library/Logs/munki-web-studio-worker.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: worker
+          path: dist/*.pkg
+          if-no-files-found: error
+
   release:
-    needs: [python, image]
+    needs: [version, python, image, worker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -91,12 +152,19 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
+      - name: Check the pinned image can be pulled
+        env:
+          IMAGE: ${{ needs.image.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$IMAGE" in ghcr.io/*@sha256:*) ;; *) echo "No registry digest: $IMAGE" >&2; exit 1 ;; esac
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$IMAGE"
       - env:
           IMAGE: ${{ needs.image.outputs.digest }}
         run: |
           sed "s|^    image: .*|    image: \${STUDIO_IMAGE:-$IMAGE}|" deploy/compose.yaml > compose.yaml
           grep -qF "$IMAGE" compose.yaml
-          case "$IMAGE" in ghcr.io/*@sha256:*) ;; *) echo "No registry digest: $IMAGE" >&2; exit 1 ;; esac
           cat > notes.md <<NOTES
           The attached compose.yaml is pinned to this release's image:
 
@@ -104,21 +172,33 @@ jobs:
           STUDIO_IMAGE=$IMAGE
           \`\`\`
 
-          See docs/install.md. The Mac worker installer is attached once it is built on a Mac. It is unsigned; sign it with your own Developer ID Installer identity before deploying it.
+          See docs/install.md. The Mac worker installer (Apple silicon) is attached. It is unsigned; sign it with your own Developer ID Installer identity before deploying it.
           NOTES
-      - env:
+      - if: env.PUBLISH == 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: >
-          gh release create "$GITHUB_REF_NAME" --verify-tag
-          --title "Munki Web Studio $GITHUB_REF_NAME"
+          gh release create "$VERSION" --verify-tag
+          --title "Munki Web Studio $VERSION"
           --generate-notes --notes-file notes.md
-          artifacts/python/* compose.yaml
+          artifacts/python/* artifacts/worker/*.pkg compose.yaml
+      - if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dry-run-release
+          path: |
+            artifacts/python/*
+            artifacts/worker/*.pkg
+            compose.yaml
+            notes.md
+          if-no-files-found: error
 
   pypi:
     # Publishes only when the repository variable PUBLISH_PYPI is "true" and
     # PyPI trusts this workflow (trusted publishing; no token is stored here).
     needs: release
-    if: vars.PUBLISH_PYPI == 'true'
+    if: github.event_name == 'push' && vars.PUBLISH_PYPI == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
