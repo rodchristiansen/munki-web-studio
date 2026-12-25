@@ -72,8 +72,11 @@ jobs:
         run: |
           image=ghcr.io/${GITHUB_REPOSITORY,,}
           docker tag studio:release "$image:$GITHUB_REF_NAME"
-          docker push "$image:$GITHUB_REF_NAME"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_REF_NAME")
+          # The registry can deny a first push that borrows layers from another
+          # image on the runner; the second push finds its own layers there.
+          docker push "$image:$GITHUB_REF_NAME" || docker push "$image:$GITHUB_REF_NAME"
+          # The local tag has a digest entry too; take the registry's.
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$GITHUB_REF_NAME" | grep -m1 "^$image@sha256:")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   release:
@@ -93,6 +96,7 @@ jobs:
         run: |
           sed "s|^    image: .*|    image: \${STUDIO_IMAGE:-$IMAGE}|" deploy/compose.yaml > compose.yaml
           grep -qF "$IMAGE" compose.yaml
+          case "$IMAGE" in ghcr.io/*@sha256:*) ;; *) echo "No registry digest: $IMAGE" >&2; exit 1 ;; esac
           cat > notes.md <<NOTES
           The attached compose.yaml is pinned to this release's image:
 
