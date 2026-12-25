@@ -993,6 +993,8 @@ export interface components {
             name: string;
             /** Path */
             path: string | null;
+            /** Unnamed */
+            unnamed: components["schemas"]["CatalogItem"][];
             /** Up To Date */
             up_to_date: boolean;
         };

@@ -176,6 +176,26 @@ def test_catalogs_view_shows_membership_and_what_is_out_of_date(
     assert studio.get("/api/repositories/fixture/catalogs/nope").status_code == 404
 
 
+def test_a_pkginfo_with_no_name_is_shown(studio: TestClient, root: Path) -> None:
+    head = b'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+    body = b"<key>catalogs</key><array><string>testing</string></array>"
+    body += b"<key>version</key><string>1.0</string></dict></plist>"
+    (root / "pkgsinfo" / "Blank-1.0.plist").write_bytes(
+        head + b"<key>name</key><string></string>" + body
+    )
+    (root / "pkgsinfo" / "Nameless-1.0.plist").write_bytes(head + body)
+    studio.post("/api/repositories/fixture/rescan").raise_for_status()
+    testing = studio.get("/api/repositories/fixture/catalogs/testing").json()
+    assert [u["pkginfo"] for u in testing["unnamed"]] == [
+        "pkgsinfo/Blank-1.0.plist",
+        "pkgsinfo/Nameless-1.0.plist",
+    ]
+    # makecatalogs keeps the empty name and leaves out the missing one.
+    missing = [m["pkginfo"] for m in testing["missing"]]
+    assert "pkgsinfo/Blank-1.0.plist" in missing
+    assert "pkgsinfo/Nameless-1.0.plist" not in missing
+
+
 @pytest.mark.skipif(not REAL_MAKECATALOGS.is_file(), reason="needs Munki's makecatalogs")
 def test_output_matches_running_makecatalogs_directly(
     studio: TestClient, root: Path, tmp_path: Path

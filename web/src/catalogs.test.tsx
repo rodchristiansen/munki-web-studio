@@ -25,8 +25,9 @@ async function respond(request: Request): Promise<Response> {
       members: [{ name: "ExampleBrowser", version: "136.0", pkginfo: "pkgsinfo/ExampleBrowser-136.0.plist" }],
       missing: [{ name: "ExampleEditor", version: "2.10", pkginfo: "pkgsinfo/ExampleEditor-2.10.plist" }],
       extra: [],
+      unnamed: [{ name: "", version: "1.0", pkginfo: "pkgsinfo/Blank-1.0.plist" }],
     });
-  if (pathname.endsWith("/catalogs/all")) return json({ ...catalogs[0], members: [], missing: [], extra: [] });
+  if (pathname.endsWith("/catalogs/all")) return json({ ...catalogs[0], members: [], missing: [], extra: [], unnamed: [] });
   if (pathname.endsWith("/jobs") && request.method === "POST") {
     posted.push(await request.json());
     const job = { id: "g1", operation: "catalog.generate", status: "queued", updated_at: "2026-11-05T10:00:00Z", error: null };
@@ -54,6 +55,12 @@ describe("catalogs", () => {
     const outOfDate = await screen.findByRole("region", { name: "Out of date" });
     expect(within(outOfDate).getByRole("button", { name: "ExampleEditor" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Members (1)" })).toBeInTheDocument();
+  });
+
+  it("shows a pkginfo with no name by its file", async () => {
+    render(<App />);
+    const unnamed = await screen.findByRole("region", { name: "Pkginfo with no name" });
+    expect(within(unnamed).getByRole("button", { name: "No name: pkgsinfo/Blank-1.0.plist" })).toBeInTheDocument();
   });
 
   it("starts a generation job and shows that it is running", async () => {

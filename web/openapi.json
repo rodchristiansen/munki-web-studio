@@ -263,6 +263,13 @@
             ],
             "title": "Path"
           },
+          "unnamed": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Unnamed",
+            "type": "array"
+          },
           "up_to_date": {
             "title": "Up To Date",
             "type": "boolean"
@@ -277,7 +284,8 @@
           "error",
           "members",
           "missing",
-          "extra"
+          "extra",
+          "unnamed"
         ],
         "title": "CatalogDetail",
         "type": "object"
