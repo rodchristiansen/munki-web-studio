@@ -5,6 +5,7 @@ from typer.testing import CliRunner
 
 from munki_web_studio import STUDIO, __version__
 from munki_web_studio.cli import cli
+from munki_web_studio.studio import dated
 
 runner = CliRunner()
 
@@ -46,3 +47,9 @@ def test_serve_refuses_an_open_address_without_sign_in(
     monkeypatch.setenv(UNAUTHENTICATED_ENV, "1")
     assert serve(everywhere) == 0
     assert started == ["127.0.0.1", everywhere]
+
+
+def test_a_dated_version_reads_as_its_tag() -> None:
+    assert dated("2027.1.4.900") == "2027.01.04.0900"
+    assert dated("2026.12.24.1630") == "2026.12.24.1630"
+    assert dated("0.1.0") == "0.1.0"

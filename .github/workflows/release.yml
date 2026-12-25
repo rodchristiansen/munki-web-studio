@@ -1,14 +1,15 @@
 name: Release
 
-# A tag such as v0.2.0 builds and publishes the artifacts from that commit: the
-# container image (to GitHub's registry), the Python package, and a GitHub
-# release with notes. Running it by hand builds and checks everything but
-# publishes nothing. CI runs only on ubuntu-latest; the Mac worker installer is
-# built on a Mac and added to the release with scripts/attach-worker-pkg.sh.
+# A version tag, YYYY.MM.DD.HHMM, matching pyproject.toml, builds and publishes
+# the artifacts from that commit: the container image (to GitHub's registry),
+# the Python package, and a GitHub release with notes and a Compose file pinned
+# to the image. Nothing else starts this workflow. CI runs only on
+# ubuntu-latest; the Mac worker installer is built on a Mac and added to the
+# release with scripts/attach-worker-pkg.sh.
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
+    tags:
+      - "[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]"
 
 permissions:
   contents: read
@@ -16,40 +17,36 @@ permissions:
 jobs:
   version:
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.read.outputs.version }}
-      publish: ${{ steps.read.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - id: read
-        run: |
-          version=$(uv version --short)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Tag $GITHUB_REF_NAME does not match version $version in pyproject.toml" >&2; exit 1; }
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - run: scripts/release-version.sh "$GITHUB_REF_NAME"
 
   python:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - run: uv python install 3.14
       - run: cd web && pnpm install --frozen-lockfile && pnpm build
       - run: uv build --out-dir dist
-      - run: scripts/check-package.sh dist/*.whl "${{ needs.version.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - run: scripts/check-package.sh dist/*.whl "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python
           path: dist/
@@ -63,37 +60,44 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - run: docker build -t studio:release .
       - run: deploy/smoke.sh studio:release
-      - if: needs.version.outputs.publish == 'true'
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - id: push
-        if: needs.version.outputs.publish == 'true'
         run: |
           image=ghcr.io/${GITHUB_REPOSITORY,,}
-          docker tag studio:release "$image:${{ needs.version.outputs.version }}"
-          docker push "$image:${{ needs.version.outputs.version }}"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:${{ needs.version.outputs.version }}")
+          docker tag studio:release "$image:$GITHUB_REF_NAME"
+          docker push "$image:$GITHUB_REF_NAME"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_REF_NAME")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   release:
-    needs: [version, python, image]
-    if: needs.version.outputs.publish == 'true'
+    needs: [python, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
-      - run: |
+      - env:
+          IMAGE: ${{ needs.image.outputs.digest }}
+        run: |
+          sed "s|^    image: .*|    image: \${STUDIO_IMAGE:-$IMAGE}|" deploy/compose.yaml > compose.yaml
+          grep -qF "$IMAGE" compose.yaml
           cat > notes.md <<NOTES
-          Install with the image pinned by digest:
+          The attached compose.yaml is pinned to this release's image:
 
           \`\`\`
-          STUDIO_IMAGE=${{ needs.image.outputs.digest }}
+          STUDIO_IMAGE=$IMAGE
           \`\`\`
 
           See docs/install.md. The Mac worker installer is attached once it is built on a Mac. It is unsigned; sign it with your own Developer ID Installer identity before deploying it.
@@ -101,21 +105,23 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" --generate-notes --notes-file notes.md
-          artifacts/python/*
+          gh release create "$GITHUB_REF_NAME" --verify-tag
+          --title "Munki Web Studio $GITHUB_REF_NAME"
+          --generate-notes --notes-file notes.md
+          artifacts/python/* compose.yaml
 
   pypi:
     # Publishes only when the repository variable PUBLISH_PYPI is "true" and
     # PyPI trusts this workflow (trusted publishing; no token is stored here).
-    needs: [version, release]
-    if: needs.version.outputs.publish == 'true' && vars.PUBLISH_PYPI == 'true'
+    needs: release
+    if: vars.PUBLISH_PYPI == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: python
           path: dist
-      - uses: pypa/gh-action-pypi-publish@v1.14.3
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
