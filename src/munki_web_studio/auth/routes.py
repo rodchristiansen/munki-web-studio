@@ -2,8 +2,10 @@
 
 import os
 import secrets
+import threading
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 import httpx
@@ -19,6 +21,26 @@ from munki_web_studio.auth.sessions import Session, SessionStore
 COOKIE = "studio_session"
 CSRF_HEADER = "x-csrf-token"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Audit entries a minute for requests from nobody who has proved who they are.
+ANONYMOUS_RECORDS_PER_MINUTE = 20
+
+
+class RecordLimit:
+    """Allows a fixed number of events in each minute."""
+
+    def __init__(self, per_minute: int) -> None:
+        self.per_minute = per_minute
+        self._start = 0.0
+        self._count = 0
+        self._lock = threading.Lock()
+
+    def allow(self) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            if now - self._start >= 60:
+                self._start, self._count = now, 0
+            self._count += 1
+            return self._count <= self.per_minute
 
 
 @dataclass(frozen=True)
@@ -43,6 +65,9 @@ class AuthState:
     local_csrf: str = ""
     # Set when a host such as FleetMate signs people in instead of the studio.
     identity: IdentityHook | None = None
+    anonymous_records: RecordLimit = field(
+        default_factory=lambda: RecordLimit(ANONYMOUS_RECORDS_PER_MINUTE)
+    )
 
     @classmethod
     def create(
@@ -172,14 +197,15 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
     log = request.app.state.audit
     pending = auth.store.finish_login(state) if state else None
     if pending is None or not code:
-        log.record(
-            actor="anonymous",
-            actor_name="Not signed in",
-            interface="web",
-            action="sign-in",
-            outcome="refused",
-            detail={"reason": "unknown or expired state"},
-        )
+        if auth.anonymous_records.allow():
+            log.record(
+                actor="anonymous",
+                actor_name="Not signed in",
+                interface="web",
+                action="sign-in",
+                outcome="refused",
+                detail={"reason": "unknown or expired state"},
+            )
         raise HTTPException(400, "This sign-in link has expired or was already used; start again")
     try:
         claims = auth.client.exchange(code, pending.verifier, pending.nonce)
@@ -290,14 +316,15 @@ def issue_token(request: Request, body: TokenRequest) -> TokenResponse:
     try:
         claims = auth.client.verify(body.id_token, None)
     except SignInError as failure:
-        log.record(
-            actor="anonymous",
-            actor_name="Not signed in",
-            interface="cli",
-            action="token",
-            outcome="refused",
-            detail={"reason": str(failure)},
-        )
+        if auth.anonymous_records.allow():
+            log.record(
+                actor="anonymous",
+                actor_name="Not signed in",
+                interface="cli",
+                action="token",
+                outcome="refused",
+                detail={"reason": str(failure)},
+            )
         raise HTTPException(401, str(failure)) from failure
     role = auth.settings.role_for(claims.values)
     if role is None:

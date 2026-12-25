@@ -70,6 +70,9 @@ and audience, it has not expired, and its `scp` or `scope` claim holds the scope
 tokens an application gets for itself. It works on `/mcp` only, never on the web
 API, so it can read and draft but not save.
 
+The token endpoint the command line uses (`/auth/token`) takes ID tokens only, so an
+access token cannot be traded for a studio session, even when both name one application.
+
 The studio does not hold a session for these tokens: signing out of the studio
 does not end them, and access lasts until the token expires. The audit log gets
 one `token` entry for each.

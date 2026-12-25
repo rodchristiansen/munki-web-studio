@@ -48,6 +48,10 @@ async def record_changes(
         return await call_next(request)
     session = current_session(request)
     response = await call_next(request)
+    # Anyone can send these, so only so many are recorded each minute.
+    refused = response.status_code >= 400
+    if session is None and refused and not request.app.state.auth.anonymous_records.allow():
+        return response
     match = _REPO.match(path)
     audit_log(request).record(
         actor=session.user.subject if session else "anonymous",
