@@ -1,6 +1,6 @@
 [project]
 name = "munki-web-studio"
-version = "0.1.0"
+version = "2026.12.24.1733"
 description = "A web workspace for Munki repositories."
 readme = "README.md"
 license = "MIT"
