@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp.server.auth import TokenVerifier
 from pydantic import BaseModel
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from munki_web_studio.api import audit as audit_routes
 from munki_web_studio.api import catalogs as catalog_routes
@@ -27,8 +28,9 @@ from munki_web_studio.api import uploads as upload_routes
 from munki_web_studio.api import workers as worker_routes
 from munki_web_studio.audit import AuditLog
 from munki_web_studio.auth import routes as auth_routes
-from munki_web_studio.auth.mcp import StudioTokenVerifier
+from munki_web_studio.auth.mcp import ProviderTokens, StudioTokenVerifier
 from munki_web_studio.auth.model import Role
+from munki_web_studio.auth.oidc import OIDCClient
 from munki_web_studio.auth.sessions import SessionStore
 from munki_web_studio.changes.apply import recover
 from munki_web_studio.changes.store import ChangeSetStore
@@ -53,6 +55,19 @@ class Health(BaseModel):
     status: str
     name: str
     version: str
+
+
+class McpPath:
+    """Serve /mcp itself. The mounted MCP app answers at /mcp/, and with the
+    workspace mounted at / a request without the slash would never reach it."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] == f"{scope.get('root_path', '')}/mcp":
+            scope = {**scope, "path": f"{scope['path']}/"}
+        await self.app(scope, receive, send)
 
 
 def settings_from_environment() -> Settings:
@@ -88,12 +103,21 @@ def create_app(
     hosted = identity is not None
     services = Services(settings, hosted=hosted)
     holder: dict[str, SessionStore] = {}
+    clients: dict[str, OIDCClient] = {}
+    audits: dict[str, AuditLog] = {}
+    provider = None
+    if settings.auth.mcp_scope and not hosted:
+        provider = ProviderTokens(
+            settings.auth, lambda: clients.get("oidc"), lambda: audits.get("log")
+        )
     verifier: TokenVerifier | None
     if hosted:
         verifier = mcp_auth
     else:
         verifier = (
-            StudioTokenVerifier(lambda: holder.get("store")) if settings.auth.enabled else None
+            StudioTokenVerifier(lambda: holder.get("store"), provider)
+            if settings.auth.enabled
+            else None
         )
     mcp_server = create_mcp(services, auth=verifier)
     mcp_app = mcp_server.http_app(path="/")
@@ -114,6 +138,9 @@ def create_app(
         app.state.journal_dir = settings.state_dir / "journal"
         app.state.uploads = UploadStore(settings.state_dir / "uploads")
         app.state.auth = auth_routes.AuthState.create(settings.auth, store, oidc_http, identity)
+        audits["log"] = audit
+        if app.state.auth.client:
+            clients["oidc"] = app.state.auth.client
         app.state.settings = settings
         app.state.index = index
         services.index = index
@@ -182,7 +209,11 @@ def create_app(
     # Hosted, the endpoint exists only when the host gives a token verifier for
     # it; otherwise the host serves the tools through its own MCP server.
     if not hosted or mcp_auth is not None:
+        app.add_middleware(McpPath)
         app.mount("/mcp", mcp_app)
+    # Where an MCP client looks to find out how to sign in; empty unless configured.
+    if provider and isinstance(verifier, StudioTokenVerifier):
+        app.router.routes.extend(verifier.get_well_known_routes())
 
     if (static_dir / "index.html").is_file():
         page = (static_dir / "index.html").read_text(encoding="utf-8")

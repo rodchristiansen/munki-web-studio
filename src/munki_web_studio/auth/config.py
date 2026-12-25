@@ -8,6 +8,8 @@ client_secret_env = "STUDIO_OIDC_SECRET"   # the secret itself stays out of the 
 public_url = "https://studio.example.org"  # where the provider sends people back
 role_claim = "roles"                # claim holding role or group values
 default_role = ""                   # role for people with no mapped value; empty refuses them
+mcp_audience = ""                   # set with mcp_scope to let MCP clients sign in themselves
+mcp_scope = ""                      # the scope they ask the provider for
 
 [auth.roles]
 Viewer = ["studio-viewers"]
@@ -39,6 +41,8 @@ class AuthSettings:
     default_role: Role | None = None
     role_values: dict[str, Role] = field(default_factory=lambda: {})
     session_hours: float = 12
+    mcp_audience: str = ""
+    mcp_scope: str = ""
 
     @property
     def enabled(self) -> bool:
@@ -89,6 +93,10 @@ def parse_auth(raw: Any) -> AuthSettings:
         for value in cast(list[Any], values):
             role_values[str(value)] = max(role, role_values.get(str(value), role))
     default = table.get("default_role") or None
+    mcp_audience = str(table.get("mcp_audience", ""))
+    mcp_scope = str(table.get("mcp_scope", ""))
+    if bool(mcp_audience) != bool(mcp_scope):
+        raise AuthConfigError("auth needs both mcp_audience and mcp_scope, or neither")
     return AuthSettings(
         mode="oidc",
         issuer=str(table["issuer"]).rstrip("/"),
@@ -101,4 +109,6 @@ def parse_auth(raw: Any) -> AuthSettings:
         default_role=Role.parse(default) if default else None,
         role_values=role_values,
         session_hours=float(table.get("session_hours", 12)),
+        mcp_audience=mcp_audience,
+        mcp_scope=mcp_scope,
     )
